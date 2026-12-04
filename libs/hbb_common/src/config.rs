@@ -114,7 +114,7 @@ const CHARS: &[char] = &[
 ];
 
 pub const RENDEZVOUS_SERVERS: &[&str] = &["192.168.1.113"];
-pub const RS_PUB_KEY: &str = "cadiMB+dZJCemTu7fbcTlIQqxUjIGeLvO9PtW8FzSc=";
+pub const RS_PUB_KEY: &str = "cadiMB+dZJCemTu7fbcTLlQqxUjIGeLvO9PtW8FzfSc=";
 
 pub const RENDEZVOUS_PORT: i32 = 21116;
 pub const RELAY_PORT: i32 = 21117;
