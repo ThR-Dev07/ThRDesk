@@ -572,7 +572,7 @@ jobs:
   release:
     name: Release
     needs: [setup, build-windows, build-android, build-macos]
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && !failure() }}
     runs-on: ubuntu-22.04
     permissions:
       contents: write
