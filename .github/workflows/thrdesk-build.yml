@@ -131,7 +131,7 @@ jobs:
           components: "rustfmt"
 
       - name: Setup vcpkg
-        uses: lukka/run-vcpkg@b1a0dd252f06b9a25b3c022a9a03bd7a427fb6a2 # v11
+        uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2 # v11
         with:
           vcpkgDirectory: C:\vcpkg
           vcpkgGitCommitId: ${{ env.VCPKG_COMMIT_ID }}
@@ -341,7 +341,7 @@ jobs:
           fi
 
       - name: Install flutter
-        uses: subosito/flutter-action@1a499444c387b1966244ae4d4f8c696479add0b2 # v2
+        uses: subosito/flutter-action@2783a3f08e1baf891508463f8c6653c258246225 # v2
         with:
           channel: "stable"
           flutter-version: ${{ env.ANDROID_FLUTTER_VERSION }}
@@ -364,7 +364,7 @@ jobs:
           add-to-path: true
 
       - name: Setup vcpkg
-        uses: lukka/run-vcpkg@b1a0dd252f06b9a25b3c022a9a03bd7a427fb6a2 # v11
+        uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2 # v11
         with:
           vcpkgDirectory: /opt/artifacts/vcpkg
           vcpkgGitCommitId: ${{ env.VCPKG_COMMIT_ID }}
@@ -467,7 +467,7 @@ jobs:
           nasm --version
 
       - name: Install flutter
-        uses: subosito/flutter-action@1a499444c387b1966244ae4d4f8c696479add0b2 # v2
+        uses: subosito/flutter-action@2783a3f08e1baf891508463f8c6653c258246225 # v2
         with:
           channel: "stable"
           flutter-version: ${{ matrix.job.flutter }}
@@ -517,7 +517,7 @@ jobs:
           path: ./
 
       - name: Setup vcpkg
-        uses: lukka/run-vcpkg@b1a0dd252f06b9a25b3c022a9a03bd7a427fb6a2 # v11
+        uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2 # v11
         with:
           vcpkgGitCommitId: ${{ env.VCPKG_COMMIT_ID }}
           doNotCache: true
