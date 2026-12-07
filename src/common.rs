@@ -2711,7 +2711,13 @@ pub fn get_builtin_option(key: &str) -> String {
         .unwrap()
         .get(key)
         .cloned()
-        .unwrap_or_default()
+        .unwrap_or_else(|| {
+            if key == keys::OPTION_HIDE_POWERED_BY_ME && is_custom_client() {
+                "Y".to_owned()
+            } else {
+                String::new()
+            }
+        })
 }
 
 #[inline]
