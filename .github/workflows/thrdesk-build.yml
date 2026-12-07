@@ -407,6 +407,29 @@ jobs:
           cargo install cargo-ndk --version ${{ env.CARGO_NDK_VERSION }} --locked
           ./flutter/${{ matrix.job.ndk_script }}
 
+      - name: Point Gradle at a Maven Central mirror (repo.maven.apache.org returns 429 on shared runners)
+        shell: bash
+        run: |
+          mkdir -p ~/.gradle/init.d
+          cat > ~/.gradle/init.d/maven-central-mirror.gradle <<'EOF'
+          def centralMirror = 'https://maven-central.storage-download.googleapis.com/maven2'
+
+          def prependCentralMirror = { handler ->
+              handler.maven { url = centralMirror }
+          }
+
+          beforeSettings { settings ->
+              prependCentralMirror(settings.pluginManagement.repositories)
+              prependCentralMirror(settings.dependencyResolutionManagement.repositories)
+          }
+
+          allprojects {
+              buildscript {
+                  prependCentralMirror(repositories)
+              }
+          }
+          EOF
+
       - name: Build apk
         shell: bash
         env:
@@ -421,7 +444,12 @@ jobs:
           cp ${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/${{ matrix.job.sysroot_lib }}/libc++_shared.so ./flutter/android/app/src/main/jniLibs/$ABI/
           cp ./target/${{ matrix.job.target }}/release/liblibrustdesk.so ./flutter/android/app/src/main/jniLibs/$ABI/librustdesk.so
           pushd flutter
-          flutter build apk --release --target-platform ${{ matrix.job.flutter_arch }} --split-per-abi
+          for attempt in 1 2 3; do
+            flutter build apk --release --target-platform ${{ matrix.job.flutter_arch }} --split-per-abi && break
+            [ "$attempt" = "3" ] && exit 1
+            echo "::warning::APK build failed (attempt $attempt); retrying in $((attempt * 30))s"
+            sleep $((attempt * 30))
+          done
           popd
           mkdir -p ./out
           mv flutter/build/app/outputs/flutter-apk/app-$ABI-release.apk ./out/${{ env.APP_NAME }}-${VERSION}-$ABI.apk
