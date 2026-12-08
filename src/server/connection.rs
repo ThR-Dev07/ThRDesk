@@ -604,7 +604,9 @@ impl Connection {
             file: Self::permission(keys::OPTION_ENABLE_FILE_TRANSFER, &control_permissions),
             restart: Self::permission(keys::OPTION_ENABLE_REMOTE_RESTART, &control_permissions),
             recording: Self::permission(keys::OPTION_ENABLE_RECORD_SESSION, &control_permissions),
-            block_input: Self::permission(keys::OPTION_ENABLE_BLOCK_INPUT, &control_permissions),
+            // ThRDesk has no "block user input": nobody locks the keyboard and mouse of the
+            // person at the machine.
+            block_input: false,
             privacy_mode: Self::permission(keys::OPTION_ENABLE_PRIVACY_MODE, &control_permissions),
             #[cfg(windows)]
             privacy_preparation: None,
@@ -3106,7 +3108,15 @@ impl Connection {
                 crate::get_builtin_option(keys::OPTION_ALLOW_LOGON_SCREEN_PASSWORD) == "Y"
                     && is_logon();
 
-            if (password::approve_mode() == ApproveMode::Click && !allow_logon_screen_password)
+            if self.joins_accepted_session() {
+                // The user already accepted this session's remote control, 2FA included.
+                self.require_2fa = None;
+                if !self.send_logon_response_and_keep_alive().await {
+                    return false;
+                }
+                self.try_start_cm(lr.my_id, lr.my_name, self.authorized);
+            } else if (password::approve_mode() == ApproveMode::Click
+                && !allow_logon_screen_password)
                 || password::approve_mode() == ApproveMode::Both && !password::has_valid_password()
             {
                 #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -5960,6 +5970,13 @@ impl Connection {
         }
     }
 
+    /// A login that brings no password and belongs to a session whose remote control the user
+    /// already accepted and that is still open. The session id is random and travels only inside
+    /// the encrypted session, so it stands in for a password here.
+    fn joins_accepted_session(&self) -> bool {
+        self.lr.password.is_empty() && raii::AuthedConnID::session_accepted(&self.session_key())
+    }
+
     fn is_authed_remote_conn(&self) -> bool {
         if let Some(id) = self.authed_conn_id.as_ref() {
             return id.conn_type() == AuthConnType::Remote;
@@ -7079,6 +7096,22 @@ mod raii {
                 .any(|c| Self::is_newer_session_remote(c, id, key))
         }
 
+        /// Whether `c` is the remote control of session `key`, the connection whose acceptance
+        /// covers the session's other connections.
+        pub(super) fn is_accepted_session_remote(c: &AuthedConn, key: &SessionKey) -> bool {
+            c.conn_type == AuthConnType::Remote && &c.session_key == key
+        }
+
+        /// Whether the user's acceptance of the remote control of session `key` is still in force,
+        /// meaning that connection is open.
+        pub fn session_accepted(key: &SessionKey) -> bool {
+            AUTHED_CONNS
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|c| Self::is_accepted_session_remote(c, key))
+        }
+
         pub fn new(
             conn_id: i32,
             conn_type: AuthConnType,
@@ -8048,5 +8081,38 @@ mod test {
         // is all three fields, and either of those is someone else's screen to lock.
         assert!(!replaced_by(&conn(3, remote, key(8, "peer")), 2, &mine));
         assert!(!replaced_by(&conn(3, remote, key(7, "other")), 2, &mine));
+    }
+
+    #[test]
+    fn only_the_open_remote_control_of_a_session_covers_its_other_connections() {
+        let covers = super::raii::AuthedConnID::is_accepted_session_remote;
+
+        let key = |session_id, peer: &str| SessionKey {
+            peer_id: peer.to_owned(),
+            name: "".to_owned(),
+            session_id,
+        };
+        let conn = |conn_id, conn_type, session_key| AuthedConn {
+            conn_id,
+            conn_type,
+            session_key,
+            sender: mpsc::unbounded_channel().0,
+            printer: false,
+        };
+        let mine = key(7, "peer");
+
+        assert!(covers(&conn(3, AuthConnType::Remote, mine.clone()), &mine));
+        // The user accepted the session's remote control, not a file transfer or a tunnel of it.
+        for other_type in [
+            AuthConnType::FileTransfer,
+            AuthConnType::PortForward,
+            AuthConnType::ViewCamera,
+            AuthConnType::Terminal,
+        ] {
+            assert!(!covers(&conn(3, other_type, mine.clone()), &mine));
+        }
+        // Another session of this peer, and the same session id of another peer.
+        assert!(!covers(&conn(3, AuthConnType::Remote, key(8, "peer")), &mine));
+        assert!(!covers(&conn(3, AuthConnType::Remote, key(7, "other")), &mine));
     }
 }

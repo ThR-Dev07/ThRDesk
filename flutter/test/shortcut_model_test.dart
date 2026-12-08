@@ -125,6 +125,13 @@ class _LegacyBinding extends _ChatBinding {
   }
 }
 
+/// Answers the one platform question the shortcut capabilities ask the Rust
+/// side, so they can be read on every host.
+class _DesktopBinding extends _ChatBinding {
+  @override
+  bool mainCurrentIsWayland({dynamic hint}) => false;
+}
+
 Future<void> _rawKey(InputModel input,
     {required int scan,
     required int key,
@@ -276,6 +283,42 @@ void main() {
       }
     });
   }
+
+  testWidgets('the session menu offers no block user input', (tester) async {
+    final binding = _ToolbarBinding();
+    platformFFI.setBindingForTesting(binding);
+    await tester.pumpWidget(const SizedBox());
+    final context = tester.element(find.byType(SizedBox));
+    session.ffiModel.pi.platform = kPeerPlatformWindows;
+    bool hasEntry() => toolbarControls(context, session.id, session)
+        .any((item) => item.actionId == kShortcutActionToggleBlockInput);
+
+    expect(hasEntry(), isFalse);
+  });
+
+  test('a saved block input shortcut is not a shortcut any more', () {
+    platformFFI.setBindingForTesting(_DesktopBinding());
+    final saved = ShortcutConfig.parse(jsonEncode({
+      'enabled': true,
+      'bindings': [
+        {
+          'action': kShortcutActionToggleBlockInput,
+          'mods': ['primary'],
+          'key': 'i',
+        },
+        {
+          'action': kShortcutActionToggleChat,
+          'mods': ['primary'],
+          'key': 'c',
+        },
+      ],
+    }));
+    final active = saved.forPlatform(ShortcutModel.currentPlatformCapabilities());
+
+    expect(active.bindings.map((b) => b['action']),
+        [kShortcutActionToggleChat]);
+    expect(saved.bindings, hasLength(2));
+  });
 
   for (final (option, action) in [
     (kOptionHideToolbarDisplaySettings, kShortcutActionToggleMute),

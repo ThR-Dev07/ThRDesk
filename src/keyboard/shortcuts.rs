@@ -116,7 +116,6 @@ pub fn default_bindings() -> Vec<Binding> {
         Binding { action: action_id::SCREENSHOT.into(),                mods: prefix(), key: "p".into() },
         Binding { action: action_id::TOGGLE_SHOW_REMOTE_CURSOR.into(), mods: prefix(), key: "m".into() },
         Binding { action: action_id::TOGGLE_MUTE.into(),               mods: prefix(), key: "s".into() },
-        Binding { action: action_id::TOGGLE_BLOCK_INPUT.into(),        mods: prefix(), key: "i".into() },
         Binding { action: action_id::TOGGLE_CHAT.into(),               mods: prefix(), key: "c".into() },
     ]
 }
@@ -284,6 +283,9 @@ fn reload_from_raw(raw: &str, platform: &str, is_wayland: bool) {
 fn action_available_on_platform(action: &str, platform: &str, is_wayland: bool) -> bool {
     let mobile = matches!(platform, "android" | "ios");
     match action {
+        // ThRDesk has no block input. A binding saved by an older build is dropped here rather
+        // than left to swallow its chord for an action that no longer exists.
+        action_id::TOGGLE_BLOCK_INPUT => false,
         action_id::TOGGLE_RELATIVE_MOUSE_MODE => !mobile && !is_wayland,
         action_id::TOGGLE_FULLSCREEN | action_id::SCREENSHOT | action_id::SWITCH_TAB_NEXT
         | action_id::SWITCH_TAB_PREV | action_id::CLOSE_TAB | action_id::SWITCH_SIDES
@@ -990,6 +992,20 @@ mod tests {
             assert_eq!(active.bindings.iter().map(|b| b.action.as_str()).collect::<Vec<_>>(), expected, "{platform}");
         }
         assert_eq!(serde_json::from_str::<Bindings>(&raw).unwrap(), saved);
+    }
+
+    #[test]
+    fn a_saved_block_input_binding_never_becomes_active() {
+        let _guard = CACHE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let saved = Bindings { enabled: true, pass_through: false,
+            bindings: vec![Binding {
+                action: action_id::TOGGLE_BLOCK_INPUT.into(), mods: vec![Modifier::Primary], key: "i".into(),
+            }] };
+        let raw = serde_json::to_string(&saved).unwrap();
+        for platform in ["windows", "macos", "linux", "android", "ios"] {
+            reload_from_raw(&raw, platform, false);
+            assert!(current().bindings.is_empty(), "{platform}");
+        }
     }
 
     #[cfg(feature = "flutter")]

@@ -236,6 +236,9 @@ class ShortcutModel {
       includeViewModeShortcut: true,
       includeVoiceCallShortcut: !isWeb && !isIOS,
       excludedActions: Set.unmodifiable({
+        // ThRDesk has no block input. The id stays known so that a binding saved by an
+        // older build is dropped instead of swallowing its chord.
+        kShortcutActionToggleBlockInput,
         if (!isDesktop) ...[
           kShortcutActionSwitchDisplayAll,
           kShortcutActionToggleEnableFileCopyPaste,

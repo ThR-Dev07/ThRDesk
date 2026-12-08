@@ -2838,6 +2838,9 @@ pub struct LoginConfigHandler {
     password: Vec<u8>, // remember password for reconnect
     pub remember: bool,
     login_method: login_method::LoginMethod,
+    /// Opened from the toolbar of another session of this peer. It joins that session, which the
+    /// remote side already let in, instead of asking for a password of its own.
+    joins_session: bool,
     config: PeerConfig,
     pub port_forward: (String, i32),
     /// This login's `multiplex`, filled with `port_forward` under the turn
@@ -2967,6 +2970,7 @@ impl LoginConfigHandler {
         let conn_token = conn_token
             .map(|x| serde_json::from_str::<ConnToken>(&x).ok())
             .flatten();
+        self.joins_session = conn_token.is_some();
         let mut sid = 0;
         if let Some(token) = conn_token {
             sid = token.session_id;
@@ -3951,10 +3955,10 @@ impl LoginConfigHandler {
             .unwrap_or(false)
     }
 
+    /// Carries this session's id to a session opened from its toolbar. The remote side lets that
+    /// one in on the strength of the acceptance this one got, so the token is also worth handing
+    /// out when this session has no password.
     pub fn get_conn_token(&self) -> Option<String> {
-        if self.password.is_empty() {
-            return None;
-        }
         serde_json::to_string(&ConnToken {
             password: self.password.clone(),
             password_source: self.password_source.clone(),
@@ -4767,7 +4771,9 @@ pub async fn handle_hash(
 
     let password = if password.is_empty() {
         // login without password, the remote side can click accept
-        if !request_approval {
+        // A session opened from the toolbar of another one joins a session the remote side
+        // already let in, so it has no password to ask for.
+        if !request_approval && !lc.read().unwrap().joins_session {
             interface.msgbox("input-password", "Password Required", "", "");
         }
         Vec::new()

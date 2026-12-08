@@ -102,7 +102,6 @@ const _kToolbarOwnedActionIds = <String>[
   kShortcutActionSendCtrlAltDel,
   kShortcutActionRestartRemote,
   kShortcutActionInsertLock,
-  kShortcutActionToggleBlockInput,
   kShortcutActionSwitchSides,
   kShortcutActionRefresh,
   kShortcutActionScreenshot,
@@ -575,7 +574,8 @@ List<TTextMenu> toolbarControls(BuildContext context, String id, FFI ffi) {
   }
 
   // https://github.com/rustdesk/rustdesk/pull/9731
-  // Does not work for connection established by "accept".
+  // The token carries the session's id, so the remote side lets the new connection in on
+  // the strength of the acceptance this session got, with or without a password.
   connectWithToken(
       {bool isFileTransfer = false,
       bool isViewCamera = false,
@@ -682,24 +682,6 @@ List<TTextMenu> toolbarControls(BuildContext context, String id, FFI ffi) {
           onPressed: () => bind.sessionLockScreen(sessionId: sessionId),
           actionId: kShortcutActionInsertLock),
     );
-  }
-  // blockUserInput
-  if (isDefaultConn &&
-      ffi.ffiModel.keyboard &&
-      ffi.ffiModel.permissions['block_input'] != false &&
-      pi.platform == kPeerPlatformWindows) // privacy-mode != true ??
-  {
-    v.add(TTextMenu(
-        child: Obx(() => Text(translate(
-            '${BlockInputState.find(id).value ? 'Unb' : 'B'}lock user input'))),
-        onPressed: () {
-          RxBool blockInput = BlockInputState.find(id);
-          bind.sessionToggleOption(
-              sessionId: sessionId,
-              value: '${blockInput.value ? 'un' : ''}block-input');
-          blockInput.value = !blockInput.value;
-        },
-        actionId: kShortcutActionToggleBlockInput));
   }
   // switchSides
   if (isDefaultConn &&

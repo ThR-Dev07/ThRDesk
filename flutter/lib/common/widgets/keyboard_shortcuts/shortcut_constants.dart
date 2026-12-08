@@ -111,7 +111,6 @@ final List<Map<String, Object>> kDefaultShortcutBindings = [
     // Cmd+Option+Shift+S chord, also in Safari. Other physical keyboards are
     // unverified; Mute can be rebound to a chord that reaches the app.
     [kShortcutActionToggleMute,             's'],
-    [kShortcutActionToggleBlockInput,       'i'],
     [kShortcutActionToggleChat,             'c'],
   ])
     {

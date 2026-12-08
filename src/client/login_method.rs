@@ -30,12 +30,17 @@ impl LoginConfigHandler {
 
 #[cfg(all(test, feature = "flutter"))]
 mod tests {
-    use crate::{client, flutter::FlutterHandler, ui_session_interface::Session};
-    use base::message_proto::{Hash, Message, PeerInfo};
+    use crate::{
+        client::{self, Data, Interface},
+        flutter::FlutterHandler,
+        ui_session_interface::Session,
+    };
+    use base::message_proto::{Hash, Message, PeerInfo, TestDelay, WindowsSession};
     use hbb_common::{
         config::PeerConfig, protobuf::Message as _, rendezvous_proto::ConnType, tcp::FramedStream,
         tokio, Stream,
     };
+    use std::sync::{Arc, Mutex, RwLock};
 
     async fn connection() -> (Stream, Stream) {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -270,5 +275,105 @@ mod tests {
         let saved = PeerConfig::load(&id).password;
         PeerConfig::remove(&id);
         assert_eq!(saved, config.password);
+    }
+
+    /// An `Interface` that records the type of every dialog it is asked to show, so a test can
+    /// tell a login that prompts for a password from one that does not.
+    #[derive(Clone, Default)]
+    struct DialogRecorder {
+        lc: Arc<RwLock<client::LoginConfigHandler>>,
+        dialogs: Arc<Mutex<Vec<String>>>,
+    }
+
+    #[async_trait::async_trait]
+    impl Interface for DialogRecorder {
+        fn send(&self, _data: Data) {}
+
+        fn msgbox(&self, msgtype: &str, _title: &str, _text: &str, _link: &str) {
+            self.dialogs.lock().unwrap().push(msgtype.to_owned());
+        }
+
+        fn handle_login_error(&self, _err: &str) -> bool {
+            false
+        }
+
+        fn handle_peer_info(&self, _pi: PeerInfo) {}
+
+        fn set_multiple_windows_session(&self, _sessions: Vec<WindowsSession>) {}
+
+        async fn handle_hash(
+            &self,
+            _pass: &str,
+            hash: Hash,
+            trust: &mut crate::trusted_devices::client::Session,
+            peer: &mut Stream,
+        ) -> bool {
+            client::handle_hash(self.get_lch(), "", hash, self, trust, peer).await
+        }
+
+        async fn handle_login_from_ui(
+            &self,
+            _os_username: String,
+            _os_password: String,
+            _password: String,
+            _remember: bool,
+            _trust: &mut crate::trusted_devices::client::Session,
+            _peer: &mut Stream,
+        ) {
+        }
+
+        async fn handle_test_delay(&self, _t: TestDelay, _peer: &mut Stream) {}
+
+        fn get_lch(&self) -> Arc<RwLock<client::LoginConfigHandler>> {
+            self.lc.clone()
+        }
+    }
+
+    #[tokio::test]
+    async fn a_session_opened_from_another_one_logs_in_without_prompting() {
+        let mut parent = client::LoginConfigHandler::default();
+        parent.session_id = 42;
+        // A session the user accepted by click has no password, and still has an id to hand on.
+        let token = parent.get_conn_token().expect("a session without a password has a token");
+
+        for (conn_type, conn_token) in [
+            (ConnType::FILE_TRANSFER, None),
+            (ConnType::DEFAULT_CONN, None),
+            (ConnType::FILE_TRANSFER, Some(token.clone())),
+            (ConnType::TERMINAL, Some(token)),
+        ] {
+            let joined = conn_token.is_some();
+            let mut login = client::LoginConfigHandler::default();
+            login.initialize(
+                "joined-session-test".into(),
+                conn_type,
+                None,
+                false,
+                None,
+                None,
+                conn_token,
+                "",
+            );
+            let ui = DialogRecorder {
+                lc: Arc::new(RwLock::new(login)),
+                dialogs: Default::default(),
+            };
+            let (mut stream, mut peer) = connection().await;
+            assert!(ui.handle_hash("", Hash::default(), &mut Default::default(), &mut stream).await);
+            let bytes = peer.next_timeout(3000).await.unwrap().unwrap();
+            let request = Message::parse_from_bytes(&bytes).unwrap();
+            let login = request.login_request();
+            assert!(login.password.is_empty(), "{conn_type:?}");
+            if joined {
+                // The remote side knows the joined session as part of the one it accepted.
+                assert_eq!(login.session_id, parent.session_id, "{conn_type:?}");
+            }
+            let prompted = ui
+                .dialogs
+                .lock()
+                .unwrap()
+                .contains(&"input-password".to_owned());
+            assert_eq!(prompted, !joined, "{conn_type:?}");
+        }
     }
 }
