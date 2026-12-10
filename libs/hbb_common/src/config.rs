@@ -113,8 +113,8 @@ const CHARS: &[char] = &[
     'm', 'n', 'p', 'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y', 'z',
 ];
 
-pub const RENDEZVOUS_SERVERS: &[&str] = &["192.168.1.113"];
-pub const RS_PUB_KEY: &str = "cadiMB+dZJCemTu7fbcTLlQqxUjIGeLvO9PtW8FzfSc=";
+pub const RENDEZVOUS_SERVERS: &[&str] = &["76.13.164.191"];
+pub const RS_PUB_KEY: &str = "lymX67MrOsUFyrwx3MzjiA7yP1jqAc9+yRHDqn5qbwE=";
 
 pub const RENDEZVOUS_PORT: i32 = 21116;
 pub const RELAY_PORT: i32 = 21117;
