@@ -610,7 +610,8 @@ jobs:
   release:
     name: Release
     needs: [setup, build-windows, build-android, build-macos]
-    if: ${{ needs.build-windows.result == 'success' && needs.build-android.result == 'success' && needs.build-macos.result == 'success' }}
+    # GitHub is often out of macOS runners, so a release goes out without the dmg then.
+    if: ${{ !cancelled() && needs.build-windows.result == 'success' && needs.build-android.result == 'success' }}
     runs-on: ubuntu-22.04
     permissions:
       contents: write
