@@ -114,6 +114,9 @@ const RESTART_REMOTE_DEVICE_GRACE: Duration = Duration::from_secs(5 * 60);
 pub const VIDEO_QUEUE_SIZE: usize = 120;
 const MAX_DECODE_FAIL_COUNTER: usize = 3;
 
+/// A desktop controller always learns where the peer's pointer is, to show when the person there
+/// moves it; "Show remote cursor" only decides whether it also shows the other controllers' moves.
+const ALWAYS_TRACK_REMOTE_CURSOR: bool = cfg!(not(any(target_os = "android", target_os = "ios")));
 pub const LOGIN_MSG_PASSWORD_EMPTY: &str = "Empty Password";
 pub const LOGIN_MSG_PASSWORD_WRONG: &str = "Wrong Password";
 pub const LOGIN_MSG_2FA_WRONG: &str = "Wrong 2FA Code";
@@ -3215,12 +3218,13 @@ impl LoginConfigHandler {
         let mut config = self.load_config();
         if name == "show-remote-cursor" {
             config.show_remote_cursor.v = !config.show_remote_cursor.v;
-            option.show_remote_cursor = (if config.show_remote_cursor.v {
-                BoolOption::Yes
-            } else {
-                BoolOption::No
-            })
-            .into();
+            option.show_remote_cursor =
+                (if ALWAYS_TRACK_REMOTE_CURSOR || config.show_remote_cursor.v {
+                    BoolOption::Yes
+                } else {
+                    BoolOption::No
+                })
+                .into();
         } else if name == "follow-remote-cursor" {
             config.follow_remote_cursor.v = !config.follow_remote_cursor.v;
             option.follow_remote_cursor = (if config.follow_remote_cursor.v {
@@ -3311,7 +3315,8 @@ impl LoginConfigHandler {
             } else {
                 option.disable_keyboard = f(false);
                 option.disable_clipboard = f(self.get_toggle_option("disable-clipboard"));
-                option.show_remote_cursor = f(self.get_toggle_option("show-remote-cursor"));
+                option.show_remote_cursor =
+                    f(ALWAYS_TRACK_REMOTE_CURSOR || self.get_toggle_option("show-remote-cursor"));
                 option.enable_file_transfer = f(self.config.enable_file_copy_paste.v);
                 option.lock_after_session_end = f(self.config.lock_after_session_end.v);
                 if config.show_my_cursor.v {
@@ -3416,7 +3421,10 @@ impl LoginConfigHandler {
         if view_only {
             msg.disable_keyboard = BoolOption::Yes.into();
         }
-        if view_only || self.get_toggle_option("show-remote-cursor") {
+        if (ALWAYS_TRACK_REMOTE_CURSOR && self.conn_type.eq(&ConnType::DEFAULT_CONN))
+            || view_only
+            || self.get_toggle_option("show-remote-cursor")
+        {
             msg.show_remote_cursor = BoolOption::Yes.into();
         }
         if view_only && self.get_toggle_option("show-my-cursor") {

@@ -328,6 +328,23 @@ message CursorData {
 message CursorPosition {
   sint32 x = 1;
   sint32 y = 2;
+  // ThRDesk: the person at the controlled machine moved the pointer, not a controller.
+  bool by_local_user = 100;
+}
+
+// ThRDesk: another controller asks for access without a password. Sent by the controlled side
+// to the controllers already in, any of which may let it in.
+message AccessRequest {
+  int32 conn_id = 1;
+  string peer_id = 2;
+  string name = 3;
+  // The request was answered or has gone: stop asking.
+  bool finished = 4;
+}
+
+message AccessRequestAnswer {
+  int32 conn_id = 1;
+  bool accept = 2;
 }
 
 message Hash {
@@ -872,6 +889,9 @@ message Misc {
     // is rebuilt, and held again, the next time it is shown, before any connection names it
     // by id again, so the shape just selected is always there to give.
     uint64 request_cursor_data = 39;
+    // ThRDesk only; numbered far from upstream's fields so that a merge does not collide.
+    AccessRequest access_request = 100;
+    AccessRequestAnswer access_request_answer = 101;
   }
 }
 

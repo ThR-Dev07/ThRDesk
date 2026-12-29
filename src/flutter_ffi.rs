@@ -1775,6 +1775,12 @@ pub fn session_request_voice_call(session_id: SessionID) {
     }
 }
 
+pub fn session_answer_access_request(session_id: SessionID, conn_id: i32, accept: bool) {
+    if let Some(session) = sessions::get_session_by_session_id(&session_id) {
+        session.answer_access_request(conn_id, accept);
+    }
+}
+
 pub fn session_close_voice_call(session_id: SessionID) {
     if let Some(session) = sessions::get_session_by_session_id(&session_id) {
         session.close_voice_call();

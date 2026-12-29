@@ -1,6 +1,37 @@
 use crate::keyboard::UnicodePacket;
 use rdev::{Event, EventType};
 use winapi::um::winuser::VK_PACKET;
+#[cfg(feature = "flutter")]
+use winapi::um::{
+    processthreadsapi::GetCurrentProcessId,
+    winuser::{GetClassNameW, GetForegroundWindow, GetWindowThreadProcessId},
+};
+
+/// Whether the user is typing where no session can be: in our main window or in another program.
+///
+/// A session page takes the keyboard as soon as it is built. If its window is not the active one
+/// by then, no blur follows to give the keyboard back, and every key pressed elsewhere would go to
+/// the session, including the ID of the next peer.
+#[cfg(feature = "flutter")]
+pub(crate) fn is_foreground_outside_sessions() -> bool {
+    unsafe {
+        let hwnd = GetForegroundWindow();
+        if hwnd.is_null() {
+            // The foreground is changing; the grab state alone decides.
+            return false;
+        }
+        let mut process_id = 0;
+        GetWindowThreadProcessId(hwnd, &mut process_id);
+        if process_id != GetCurrentProcessId() {
+            return true;
+        }
+        let mut class_name = [0u16; 64];
+        let len = GetClassNameW(hwnd, class_name.as_mut_ptr(), class_name.len() as _);
+        len > 0
+            && String::from_utf16_lossy(&class_name[..len as usize])
+                == super::FLUTTER_RUNNER_WIN32_WINDOW_CLASS
+    }
+}
 
 pub(crate) fn is_unicode_packet(event: &Event) -> bool {
     rdev::is_unicode_packet_enabled() && event.platform_code == VK_PACKET as u32

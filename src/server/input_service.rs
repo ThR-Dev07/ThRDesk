@@ -19,6 +19,7 @@ use scrap::wayland::pipewire::RDP_SESSION_INFO;
 #[cfg(target_os = "linux")]
 use std::sync::mpsc;
 use std::{
+    collections::VecDeque,
     convert::TryFrom,
     ops::{Deref, DerefMut},
     sync::atomic::{AtomicBool, Ordering},
@@ -353,6 +354,77 @@ fn update_last_cursor_pos(x: i32, y: i32) {
     }
 }
 
+/// How long after a controller's input a pointer move is still put down to that input.
+const PEER_INPUT_WINDOW_MS: i64 = 300;
+/// How far the pointer may be from where a controller put it, by coordinate rounding alone.
+const PEER_MOVE_TOLERANCE: i32 = 3;
+
+/// Whether the person at this machine, rather than a controller, brought the pointer to `pos`.
+///
+/// `last_peer_input` is the time of the latest controller input and `peer_moves` the positions
+/// controllers moved the pointer to lately. While a controller is moving, only a pointer away from
+/// all of those was moved by hand; with none recorded the two cannot be told apart.
+fn is_moved_by_local_user(
+    pos: (i32, i32),
+    now: i64,
+    last_peer_input: i64,
+    peer_moves: &VecDeque<(i64, (i32, i32))>,
+) -> bool {
+    let mut recent = peer_moves
+        .iter()
+        .filter(|(time, _)| now - time < PEER_INPUT_WINDOW_MS)
+        .peekable();
+    if recent.peek().is_none() {
+        return now - last_peer_input >= PEER_INPUT_WINDOW_MS;
+    }
+    recent.all(|(_, (x, y))| {
+        (pos.0 - x).abs() > PEER_MOVE_TOLERANCE || (pos.1 - y).abs() > PEER_MOVE_TOLERANCE
+    })
+}
+
+#[cfg(test)]
+mod local_user_move_tests {
+    use super::is_moved_by_local_user;
+
+    #[test]
+    fn tells_the_local_user_from_a_controller() {
+        let moves = [(1000, (100, 100)), (1010, (140, 100))]
+            .into_iter()
+            .collect();
+        let none = Default::default();
+        // Where a controller put it, give or take rounding, even if seen a move late.
+        assert!(!is_moved_by_local_user((140, 101), 1020, 1010, &moves));
+        assert!(!is_moved_by_local_user((100, 100), 1020, 1010, &moves));
+        // The move is recorded just before the input time is.
+        assert!(!is_moved_by_local_user((140, 100), 1011, 0, &moves));
+        // Away from it while the controller is still moving.
+        assert!(is_moved_by_local_user((140, 130), 1020, 1010, &moves));
+        // No controller has moved for a while.
+        assert!(is_moved_by_local_user((140, 100), 2000, 1010, &moves));
+        assert!(is_moved_by_local_user((5, 5), 2000, 0, &none));
+        // A controller's input with no position recorded.
+        assert!(!is_moved_by_local_user((5, 5), 1020, 1010, &none));
+    }
+}
+
+/// Records where a controller moved the pointer. Only on Windows is the position read back in the
+/// same coordinates and right after the move; elsewhere none is recorded.
+#[inline]
+fn record_peer_move(_x: i32, _y: i32) {
+    #[cfg(windows)]
+    {
+        let now = get_time();
+        let mut moves = RECENT_PEER_MOVES.lock().unwrap();
+        while moves
+            .front()
+            .map_or(false, |(time, _)| now - time >= PEER_INPUT_WINDOW_MS)
+        {
+            moves.pop_front();
+        }
+        moves.push_back((now, (_x, _y)));
+    }
+}
+
 fn run_pos(sp: EmptyExtraFieldService, state: &mut StatePos) -> ResultType<()> {
     let (_, (x, y)) = *LATEST_SYS_CURSOR_POS.lock().unwrap();
     if x == INVALID_CURSOR_POS || y == INVALID_CURSOR_POS {
@@ -360,21 +432,22 @@ fn run_pos(sp: EmptyExtraFieldService, state: &mut StatePos) -> ResultType<()> {
     }
 
     if state.is_moved(x, y) {
+        let latest = *LATEST_PEER_INPUT_CURSOR.lock().unwrap();
+        let by_local_user = is_moved_by_local_user(
+            (x, y),
+            get_time(),
+            latest.time,
+            &RECENT_PEER_MOVES.lock().unwrap(),
+        );
         let mut msg_out = Message::new();
         msg_out.set_cursor_position(CursorPosition {
             x,
             y,
+            by_local_user,
             ..Default::default()
         });
-        let exclude = {
-            let now = get_time();
-            let lock = LATEST_PEER_INPUT_CURSOR.lock().unwrap();
-            if now - lock.time < 300 {
-                lock.conn
-            } else {
-                0
-            }
-        };
+        // A controller need not be told of its own move.
+        let exclude = if by_local_user { 0 } else { latest.conn };
         sp.send_without(msg_out, exclude);
     }
     state.cursor_pos = (x, y);
@@ -504,6 +577,8 @@ lazy_static::lazy_static! {
     };
     static ref KEYS_DOWN: Arc<Mutex<HashMap<KeysDown, Instant>>> = Default::default();
     static ref LATEST_PEER_INPUT_CURSOR: Arc<Mutex<Input>> = Default::default();
+    // Where controllers moved the pointer within PEER_INPUT_WINDOW_MS, see `record_peer_move`.
+    static ref RECENT_PEER_MOVES: Mutex<VecDeque<(i64, (i32, i32))>> = Default::default();
     static ref LATEST_SYS_CURSOR_POS: Arc<Mutex<(Option<Instant>, (i32, i32))>> = Arc::new(Mutex::new((None, (INVALID_CURSOR_POS, INVALID_CURSOR_POS))));
     // Track connections that are currently using relative mouse movement.
     // Used to disable whiteboard/cursor display for all events while in relative mode.
@@ -1333,6 +1408,8 @@ pub fn handle_mouse_simulation_(evt: &MouseEvent, conn: i32) {
             };
             #[cfg(not(target_os = "linux"))]
             let (mx, my) = (evt.x, evt.y);
+            // Before the move, so that no reading of the pointer comes in between.
+            record_peer_move(mx, my);
             en.mouse_move_to(mx, my);
             // Only the uinput point is in the layout space the calibration measures in.
             #[cfg(all(target_os = "linux", feature = "drm"))]
@@ -1365,6 +1442,8 @@ pub fn handle_mouse_simulation_(evt: &MouseEvent, conn: i32) {
             // BEFORE the move, so no frame in between can measure the plane against it.
             #[cfg(all(target_os = "linux", feature = "drm"))]
             note_pointer_moved_without_absolute_sample();
+            // Where a delta takes the pointer is up to the system.
+            RECENT_PEER_MOVES.lock().unwrap().clear();
             en.mouse_move_relative(dx, dy);
             // Get actual cursor position after relative movement for tracking
             if let Some((x, y)) = crate::get_cursor_pos() {

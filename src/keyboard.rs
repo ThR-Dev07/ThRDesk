@@ -698,12 +698,17 @@ fn start_grab_loop() {
     #[cfg(any(target_os = "windows", target_os = "macos"))]
     std::thread::spawn(move || {
         let try_handle_keyboard = move |event: Event, key: Key, is_press: bool| -> Option<Event> {
+            let hooked = KEYBOARD_HOOKED.load(Ordering::SeqCst);
+            #[cfg(all(windows, feature = "flutter"))]
+            let hooked =
+                hooked && !crate::platform::windows::keyboard::is_foreground_outside_sessions();
+
             #[cfg(windows)]
             if crate::platform::windows::keyboard::is_unicode_packet(&event) {
                 // Source 2 sends physical keys asynchronously through Flutter.
                 // Use Source 1 to preserve packet text ordering with Tab/Enter.
                 #[cfg(feature = "flutter")]
-                if !IS_RDEV_ENABLED.load(Ordering::SeqCst) {
+                if !IS_RDEV_ENABLED.load(Ordering::SeqCst) || !hooked {
                     return Some(event);
                 }
                 return (!client::handle_unicode_packet(&event)).then_some(event);
@@ -722,7 +727,7 @@ fn start_grab_loop() {
                 return None;
             }
 
-            let res = if KEYBOARD_HOOKED.load(Ordering::SeqCst) {
+            let res = if hooked {
                 client::process_event(&get_keyboard_mode(), &event, None);
                 if is_press {
                     None

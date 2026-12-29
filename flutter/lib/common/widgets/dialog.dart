@@ -1412,6 +1412,45 @@ void showWaitAcceptDialog(SessionID sessionId, String type, String title,
   });
 }
 
+/// Another attendant asks for the computer we control: let them in or not, no password needed.
+void handleAccessRequest(Map<String, dynamic> evt, SessionID sessionId,
+    OverlayDialogManager dialogManager) {
+  final connId = int.tryParse(evt['conn_id'] ?? '');
+  if (connId == null) return;
+  final tag = '$sessionId-access-request-$connId';
+  // Asked again or no longer asked, the dialog shown so far goes.
+  dialogManager.dismissByTag(tag);
+  if (evt['finished'] == 'true') return;
+
+  dialogManager.show(tag: tag, (setState, close, context) {
+    answer(bool accept) {
+      close();
+      bind.sessionAnswerAccessRequest(
+          sessionId: sessionId, connId: connId, accept: accept);
+    }
+
+    // No onSubmit or onCancel: it comes up while typing, and a key must not answer it.
+    return CustomAlertDialog(
+      title: Text(translate('Access request')),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('${evt['name'] ?? ''} (${evt['peer_id'] ?? ''})',
+              style: const TextStyle(fontWeight: FontWeight.bold)),
+          const SizedBox(height: 8),
+          Text(translate('access-request-tip')),
+        ],
+      ),
+      actions: [
+        dialogButton('Decline',
+            onPressed: () => answer(false), isOutline: true),
+        dialogButton('Accept', onPressed: () => answer(true)),
+      ],
+    );
+  });
+}
+
 void showRestartRemoteDevice(PeerInfo pi, String id, SessionID sessionId,
     OverlayDialogManager dialogManager) async {
   final res = await dialogManager

@@ -154,12 +154,13 @@ fn start_auto_update_check() -> Sender<UpdateMsg> {
 
 fn start_auto_update_check_(rx_msg: Receiver<UpdateMsg>) {
     std::thread::sleep(INITIAL_CHECK_DELAY);
+    let mut check_interval = DUR_ONE_DAY;
     if let Err(e) = check_update(false) {
         log::error!("Error checking for updates: {}", e);
+        check_interval = RETRY_INTERVAL;
     }
 
     let mut last_check_time = Instant::now();
-    let mut check_interval = DUR_ONE_DAY;
     loop {
         let recv_res = rx_msg.recv_timeout(check_interval);
         match &recv_res {
@@ -186,6 +187,12 @@ fn start_auto_update_check_(rx_msg: Receiver<UpdateMsg>) {
     }
 }
 
+/// Unlike RustDesk, ThRDesk updates itself unless told not to: the machines it runs on are
+/// attended by people who would not install a release by hand.
+fn is_auto_update_enabled() -> bool {
+    config::Config::get_option(keys::OPTION_ALLOW_AUTO_UPDATE) != "N"
+}
+
 fn check_update(manually: bool) -> ResultType<()> {
     // On macOS, auto-update is handled by check_update_as_root() in the service process.
     // The shared check_update() path is only used for manual update checks from the GUI.
@@ -197,7 +204,7 @@ fn check_update(manually: bool) -> ResultType<()> {
     let update_msi = crate::platform::is_msi_installed()? && !crate::is_custom_client();
     #[cfg(not(target_os = "windows"))]
     let update_msi = false;
-    if !(manually || config::Config::get_bool_option(keys::OPTION_ALLOW_AUTO_UPDATE)) {
+    if !(manually || is_auto_update_enabled()) {
         return Ok(());
     }
     do_check_software_update()?;
@@ -243,6 +250,12 @@ fn check_update(manually: bool) -> ResultType<()> {
                     Some(artifact.size),
                 )?;
             }
+        } else {
+            // The caller tries again soon, rather than in a day.
+            bail!(
+                "a session is active, update to {} put off",
+                artifact.version
+            );
         }
     }
     Ok(())
@@ -447,11 +460,7 @@ fn wait_for_failed_update_retry() {
     let remaining = std::fs::metadata(marker)
         .and_then(|metadata| metadata.modified())
         .ok()
-        .and_then(|modified| {
-            std::time::SystemTime::now()
-                .duration_since(modified)
-                .ok()
-        })
+        .and_then(|modified| std::time::SystemTime::now().duration_since(modified).ok())
         .map(|elapsed| RETRY_INTERVAL.saturating_sub(elapsed))
         .unwrap_or(RETRY_INTERVAL);
     if !remaining.is_zero() {
@@ -618,7 +627,11 @@ pub fn check_update_as_root() -> ResultType<bool> {
     // Recheck active sessions before installing — download can take minutes
     if !has_no_active_conns_ipc() {
         if let Err(e) = std::fs::remove_dir_all(&private_tmp) {
-            log::warn!("[root-update] Failed to remove temp dir {}: {}", private_tmp, e);
+            log::warn!(
+                "[root-update] Failed to remove temp dir {}: {}",
+                private_tmp,
+                e
+            );
         }
         bail!("[root-update] Active session started during download, deferring update.");
     }

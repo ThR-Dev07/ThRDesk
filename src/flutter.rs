@@ -695,7 +695,11 @@ impl InvokeUiSession for FlutterHandler {
     fn set_cursor_position(&self, cp: CursorPosition) {
         self.push_event(
             "cursor_position",
-            &[("x", &cp.x.to_string()), ("y", &cp.y.to_string())],
+            &[
+                ("x", &cp.x.to_string()),
+                ("y", &cp.y.to_string()),
+                ("by_local_user", &cp.by_local_user.to_string()),
+            ],
             &[],
         );
     }
@@ -1102,6 +1106,19 @@ impl InvokeUiSession for FlutterHandler {
 
     fn on_voice_call_incoming(&self) {
         self.push_event::<&str>("on_voice_call_incoming", &[], &[]);
+    }
+
+    fn on_access_request(&self, request: AccessRequest) {
+        self.push_event(
+            "access_request",
+            &[
+                ("conn_id", &request.conn_id.to_string()),
+                ("peer_id", &request.peer_id),
+                ("name", &request.name),
+                ("finished", &request.finished.to_string()),
+            ],
+            &[],
+        );
     }
 
     #[inline]

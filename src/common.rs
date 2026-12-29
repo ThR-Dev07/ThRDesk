@@ -1076,6 +1076,12 @@ pub fn check_software_update() {
     }
 }
 
+/// Where ThRDesk publishes its releases, and the only place an update may come from.
+pub(crate) const UPDATE_REPO_OWNER: &str = "ThR-Dev07";
+pub(crate) const UPDATE_REPO_NAME: &str = "ThRDesk";
+/// A release is tagged with this and its version, see thrdesk-build.yml.
+const UPDATE_TAG_PREFIX: &str = "ThRDesk-";
+
 pub(crate) fn release_id_from_update_url(update_url: &str) -> ResultType<String> {
     let url = url::Url::parse(update_url)?;
     if url.scheme() != "https" || url.host_str() != Some("github.com") {
@@ -1106,10 +1112,10 @@ pub(crate) fn release_id_from_update_url(update_url: &str) -> ResultType<String>
     };
     let segments = segments.collect::<Vec<_>>();
     let release_id = match segments.as_slice() {
-        ["rustdesk", "rustdesk", "releases", "tag", release_id] => *release_id,
-        ["rustdesk", "rustdesk", "releases", "tag", release_id, ""] => *release_id,
+        [UPDATE_REPO_OWNER, UPDATE_REPO_NAME, "releases", "tag", release_id]
+        | [UPDATE_REPO_OWNER, UPDATE_REPO_NAME, "releases", "tag", release_id, ""] => *release_id,
         _ => bail!(
-            "Update URL is not a RustDesk release tag URL: {}",
+            "Update URL is not a ThRDesk release tag URL: {}",
             update_url
         ),
     };
@@ -1137,7 +1143,9 @@ pub(crate) fn url_has_explicit_port(raw_url: &str) -> bool {
 }
 
 pub(crate) fn display_version_from_release_id(release_id: &str) -> ResultType<String> {
-    let display_version = release_id.strip_prefix('v').unwrap_or(release_id);
+    let display_version = release_id
+        .strip_prefix(UPDATE_TAG_PREFIX)
+        .unwrap_or(release_id);
     let segments = display_version.split('.').collect::<Vec<_>>();
     if segments.len() != 3
         || segments.iter().any(|segment| {
@@ -1160,8 +1168,11 @@ fn clear_software_update_url() {
 }
 
 fn process_software_update_check_response(bytes: Bytes) -> ResultType<()> {
-    let resp: hbb_common::VersionCheckResponse = serde_json::from_slice(&bytes)?;
-    let response_url = resp.url;
+    #[derive(serde_derive::Deserialize)]
+    struct LatestRelease {
+        html_url: String,
+    }
+    let response_url = serde_json::from_slice::<LatestRelease>(&bytes)?.html_url;
     let release_id = release_id_from_update_url(&response_url)?;
     let latest_release_version = display_version_from_release_id(&release_id)?;
 
@@ -1183,25 +1194,30 @@ fn process_software_update_check_response(bytes: Bytes) -> ResultType<()> {
 }
 
 // No need to check `danger_accept_invalid_cert` for now.
-// Because the url is always `https://api.rustdesk.com/version/latest`.
+// Because the url is always GitHub's, and an update is installed only if signed.
+//
+// GitHub's "latest" release leaves out pre-releases, which is how thrdesk-build.yml publishes: a
+// release reaches the installed clients once someone clears its pre-release mark.
 #[tokio::main(flavor = "current_thread")]
 pub async fn do_check_software_update() -> hbb_common::ResultType<()> {
-    let (request, url) =
-        hbb_common::version_check_request(hbb_common::VER_TYPE_RUSTDESK_CLIENT.to_string());
+    let url = format!(
+        "https://api.github.com/repos/{UPDATE_REPO_OWNER}/{UPDATE_REPO_NAME}/releases/latest"
+    );
+    // GitHub turns away requests without a user agent.
+    let request = |client: reqwest::Client| client.get(&url).header("User-Agent", UPDATE_REPO_NAME);
     let proxy_conf = Config::get_socks();
     let tls_url = get_url_for_tls(&url, &proxy_conf);
     let tls_type = get_cached_tls_type(tls_url);
     let is_tls_not_cached = tls_type.is_none();
     let tls_type = tls_type.unwrap_or(TlsType::Rustls);
     let client = create_http_client_async(tls_type, false);
-    let latest_release_response: ResultType<_> = match client.post(&url).json(&request).send().await
-    {
+    let latest_release_response: ResultType<_> = match request(client).send().await {
         Ok(resp) => Ok((tls_type, resp)),
         Err(err) => {
             if is_tls_not_cached && err.is_request() {
                 let tls_type = TlsType::NativeTls;
                 let client = create_http_client_async(tls_type, false);
-                match client.post(&url).json(&request).send().await {
+                match request(client).send().await {
                     Ok(resp) => Ok((tls_type, resp)),
                     Err(err) => Err(err.into()),
                 }
@@ -1214,6 +1230,11 @@ pub async fn do_check_software_update() -> hbb_common::ResultType<()> {
         Ok((used_tls_type, response)) => {
             upsert_tls_cache(tls_url, used_tls_type, false);
             let status = response.status();
+            if status == reqwest::StatusCode::NOT_FOUND {
+                log::info!("No release has been published yet");
+                clear_software_update_url();
+                return Ok(());
+            }
             if !status.is_success() {
                 Err(anyhow!(
                     "Software update check failed with HTTP status: {status}"
@@ -1363,6 +1384,10 @@ pub fn get_webrtc_enabled() -> bool {
 
 pub fn get_local_option(key: &str) -> String {
     let v = LocalConfig::get_option(key);
+    // Each connection opens in its own window, unless the user asked for tabs.
+    if key == keys::OPTION_ENABLE_OPEN_NEW_CONNECTIONS_IN_TABS && v.is_empty() {
+        return "N".to_owned();
+    }
     if key == keys::OPTION_ENABLE_UDP_PUNCH
         || key == keys::OPTION_ENABLE_IPV6_PUNCH
         || key == keys::OPTION_ENABLE_WEBRTC
@@ -3134,37 +3159,49 @@ mod tests {
     }
 
     #[test]
-    fn parses_stable_rustdesk_release_url() {
-        let update_url = "https://github.com/rustdesk/rustdesk/releases/tag/v1.4.6";
+    fn parses_stable_release_url() {
+        let update_url = "https://github.com/ThR-Dev07/ThRDesk/releases/tag/ThRDesk-1.4.6";
 
-        assert_eq!(release_id_from_update_url(update_url).unwrap(), "v1.4.6");
-        assert_eq!(display_version_from_release_id("v1.4.6").unwrap(), "1.4.6");
+        assert_eq!(
+            release_id_from_update_url(update_url).unwrap(),
+            "ThRDesk-1.4.6"
+        );
+        assert_eq!(
+            display_version_from_release_id("ThRDesk-1.4.6").unwrap(),
+            "1.4.6"
+        );
         assert_eq!(
             release_id_from_update_url(&format!("{update_url}/")).unwrap(),
-            "v1.4.6"
+            "ThRDesk-1.4.6"
         );
     }
 
     #[test]
     fn rejects_untrusted_release_urls_and_unstable_versions() {
         for update_url in [
-            "http://github.com/rustdesk/rustdesk/releases/tag/v1.4.6",
-            "https://github.com:8443/rustdesk/rustdesk/releases/tag/v1.4.6",
-            "https://github.com:443/rustdesk/rustdesk/releases/tag/v1.4.6",
-            "https://user@github.com/rustdesk/rustdesk/releases/tag/v1.4.6",
-            "https://example.com/rustdesk/rustdesk/releases/tag/v1.4.6",
-            "https://github.com/other/rustdesk/releases/tag/v1.4.6",
-            "https://github.com/rustdesk/other/releases/tag/v1.4.6",
-            "https://github.com/rustdesk/rustdesk/releases/download/v1.4.6/rustdesk.exe",
-            "https://github.com/rustdesk/rustdesk/releases/tag/v1.4.6?x=1",
-            "https://github.com/rustdesk/rustdesk/releases/tag/v1.4.6#asset",
-            "https://github.com/rustdesk/rustdesk/releases/tag/v1.4.6/extra",
-            "https://github.com/rustdesk/rustdesk/releases/tag/v1%2F4%2F6",
-            "https://github.com/rustdesk/rustdesk/releases/tag/%2e%2e",
+            "http://github.com/ThR-Dev07/ThRDesk/releases/tag/ThRDesk-1.4.6",
+            "https://github.com:8443/ThR-Dev07/ThRDesk/releases/tag/ThRDesk-1.4.6",
+            "https://github.com:443/ThR-Dev07/ThRDesk/releases/tag/ThRDesk-1.4.6",
+            "https://user@github.com/ThR-Dev07/ThRDesk/releases/tag/ThRDesk-1.4.6",
+            "https://example.com/ThR-Dev07/ThRDesk/releases/tag/ThRDesk-1.4.6",
+            "https://github.com/rustdesk/rustdesk/releases/tag/1.4.6",
+            "https://github.com/other/ThRDesk/releases/tag/ThRDesk-1.4.6",
+            "https://github.com/ThR-Dev07/other/releases/tag/ThRDesk-1.4.6",
+            "https://github.com/ThR-Dev07/ThRDesk/releases/download/ThRDesk-1.4.6/rustdesk.exe",
+            "https://github.com/ThR-Dev07/ThRDesk/releases/tag/ThRDesk-1.4.6?x=1",
+            "https://github.com/ThR-Dev07/ThRDesk/releases/tag/ThRDesk-1.4.6#asset",
+            "https://github.com/ThR-Dev07/ThRDesk/releases/tag/ThRDesk-1.4.6/extra",
+            "https://github.com/ThR-Dev07/ThRDesk/releases/tag/ThRDesk-1%2F4%2F6",
+            "https://github.com/ThR-Dev07/ThRDesk/releases/tag/%2e%2e",
         ] {
             assert!(release_id_from_update_url(update_url).is_err());
         }
-        for release_id in ["v1.4.6-rc1", "nightly", "v9223372036854775807.1.1"] {
+        for release_id in [
+            "ThRDesk-1.4.6-rc1",
+            "nightly",
+            "ThRDesk-",
+            "v9223372036854775807.1.1",
+        ] {
             assert!(display_version_from_release_id(release_id).is_err());
         }
     }

@@ -1211,6 +1211,14 @@ class RustdeskImpl {
     throw UnimplementedError("sessionRequestVoiceCall");
   }
 
+  Future<void> sessionAnswerAccessRequest(
+      {required UuidValue sessionId,
+      required int connId,
+      required bool accept,
+      dynamic hint}) {
+    throw UnimplementedError("sessionAnswerAccessRequest");
+  }
+
   Future<void> sessionCloseVoiceCall(
       {required UuidValue sessionId, dynamic hint}) {
     throw UnimplementedError("sessionCloseVoiceCall");

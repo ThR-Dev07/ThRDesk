@@ -25,6 +25,8 @@ env:
   FLUTTER_MACOS_ARM_VERSION: "3.44.9"
   VCPKG_COMMIT_ID: "9e593bb18ea69cc5095e012465dcd675a822ed0d"
   NDK_VERSION: "r28c"
+  # Public half of the key that signs updates; the private one is the secret UPDATE_SIGNING_SEED.
+  RUSTDESK_UPDATE_ED25519_PUBLIC_KEY: "mH7lVOW1fwJaXZm8meSQFE/Dmotu8hI7VWsJiQfzCw8="
 
 jobs:
   setup:
@@ -37,6 +39,14 @@ jobs:
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
           persist-credentials: false
+
+      # Before the long builds: without the right key, clients would refuse the update.
+      - name: Check update signing key
+        env:
+          RUSTDESK_UPDATE_ED25519_SEED: ${{ secrets.UPDATE_SIGNING_SEED }}
+        run: |
+          pip3 install cryptography==43.0.3
+          python3 res/update/generate_update_metadata.py check-key
 
       - name: Read version
         id: version
@@ -605,12 +615,34 @@ jobs:
     permissions:
       contents: write
     steps:
+      - name: Checkout source code
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+
       - name: Collect installers
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           pattern: ${{ env.APP_NAME }}-*
           path: dist
           merge-multiple: true
+
+      # Installed Windows clients update themselves from the exe, whichever installer they came from.
+      - name: Sign update
+        env:
+          VERSION: ${{ needs.setup.outputs.version }}
+          RUSTDESK_UPDATE_ED25519_SEED: ${{ secrets.UPDATE_SIGNING_SEED }}
+        run: |
+          pip3 install cryptography==43.0.3
+          EXE="dist/${APP_NAME}-${VERSION}-x86_64.exe"
+          RELEASE=(--version "$VERSION" --release-id "${APP_NAME}-${VERSION}" --package-id rustdesk
+            --release-base-url "https://github.com/${GITHUB_REPOSITORY}/releases/download")
+          python3 res/update/generate_update_metadata.py sign "${RELEASE[@]}" \
+            --artifact windows x86_64 exe "$EXE" \
+            --published-at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --metadata-out dist/thrdesk-update.json --signature-out dist/thrdesk-update.json.sig
+          python3 res/update/generate_update_metadata.py verify "${RELEASE[@]}" --artifact "$EXE" \
+            --metadata dist/thrdesk-update.json --signature dist/thrdesk-update.json.sig
 
       - name: List files
         run: ls -la dist

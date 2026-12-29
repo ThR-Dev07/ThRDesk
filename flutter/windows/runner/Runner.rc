@@ -93,7 +93,7 @@ BEGIN
             VALUE "FileDescription", "ThRDesk Remote Desktop" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
             VALUE "InternalName", "ThRDesk" "\0"
-            VALUE "LegalCopyright", "Copyright © 2026 ThR. All rights reserved." "\0"
+            VALUE "LegalCopyright", "Copyright © 2026 ThR. Based on RustDesk, Copyright © Purslane Tech Pte. Ltd. Licensed under AGPL-3.0." "\0"
             VALUE "OriginalFilename", "ThRDesk.exe" "\0"
             VALUE "ProductName", "ThRDesk" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"

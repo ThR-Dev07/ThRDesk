@@ -982,7 +982,6 @@ class _RemotePageState extends State<RemotePage>
                         zoomCursor: _zoomCursor,
                         cursorOverImage: _cursorOverImage,
                         keyboardEnabled: _keyboardEnabled,
-                        remoteCursorMoved: _remoteCursorMoved,
                         listenerBuilder: (child) =>
                             _buildRawTouchAndPointerRegion(
                                 child, enterView, leaveView),
@@ -996,13 +995,21 @@ class _RemotePageState extends State<RemotePage>
     ];
 
     if (!_ffi.canvasModel.cursorEmbedded) {
-      paints
-          .add(Obx(() => _showRemoteCursor.isFalse || _remoteCursorMoved.isFalse
-              ? Offstage()
-              : CursorPaint(
-                  id: widget.id,
-                  zoomCursor: _zoomCursor,
-                )));
+      // The peer's pointer: while the person there moves it, and then where they left it until
+      // we move ours. Other controllers' moves show only with "Show remote cursor".
+      paints.add(Obx(() {
+        final cursor = _ffi.cursorModel;
+        final moving = cursor.peerUserMoving.value;
+        final moved = _remoteCursorMoved.value;
+        final shown = _showRemoteCursor.value;
+        final byPeerUser = cursor.lastMoveByPeerUser.value;
+        return moving || (moved && (shown || byPeerUser))
+            ? CursorPaint(
+                id: widget.id,
+                zoomCursor: _zoomCursor,
+              )
+            : Offstage();
+      }));
     }
     paints.add(
       Positioned(
@@ -1087,7 +1094,6 @@ class ImagePaint extends StatefulWidget {
   final RxBool zoomCursor;
   final RxBool cursorOverImage;
   final RxBool keyboardEnabled;
-  final RxBool remoteCursorMoved;
   final Widget Function(Widget)? listenerBuilder;
 
   ImagePaint(
@@ -1097,7 +1103,6 @@ class ImagePaint extends StatefulWidget {
       required this.zoomCursor,
       required this.cursorOverImage,
       required this.keyboardEnabled,
-      required this.remoteCursorMoved,
       this.listenerBuilder})
       : super(key: key);
 
@@ -1106,14 +1111,12 @@ class ImagePaint extends StatefulWidget {
 }
 
 class _ImagePaintState extends State<ImagePaint> {
-  bool _lastRemoteCursorMoved = false;
   final _cursorDisplayScale = 1.0.obs;
 
   String get id => widget.id;
   RxBool get zoomCursor => widget.zoomCursor;
   RxBool get cursorOverImage => widget.cursorOverImage;
   RxBool get keyboardEnabled => widget.keyboardEnabled;
-  RxBool get remoteCursorMoved => widget.remoteCursorMoved;
   Widget Function(Widget)? get listenerBuilder => widget.listenerBuilder;
 
   @override
@@ -1144,19 +1147,10 @@ class _ImagePaintState extends State<ImagePaint> {
                       : widget.ffi.inputModel.relativeMouseMode.value
                           ? SystemMouseCursors.none
                           : keyboardEnabled.isTrue
-                              ? (() {
-                                  if (remoteCursorMoved.isTrue) {
-                                    _lastRemoteCursorMoved = true;
-                                    return SystemMouseCursors.none;
-                                  } else {
-                                    if (_lastRemoteCursorMoved) {
-                                      _lastRemoteCursorMoved = false;
-                                      _firstEnterImage.value = true;
-                                    }
-                                    return _buildCustomCursor(
-                                        context, getCursorScale());
-                                  }
-                                }())
+                              // Ours stays next to the peer's, see [CursorPaint].
+                              ? _buildCustomCursor(context, getCursorScale(),
+                                  peerUserMoving: widget
+                                      .ffi.cursorModel.peerUserMoving.isTrue)
                               : _buildDisabledCursor(context, getCursorScale())
                   : MouseCursor.defer,
               onHover: (evt) {},
@@ -1347,9 +1341,12 @@ class _ImagePaintState extends State<ImagePaint> {
     );
   }
 
-  MouseCursor _buildCustomCursor(BuildContext context, double scale) {
+  MouseCursor _buildCustomCursor(BuildContext context, double scale,
+      {required bool peerUserMoving}) {
     final cursor = Provider.of<CursorModel>(context);
-    final cache = cursor.cache ?? preDefaultCursor.cache;
+    final cache = (peerUserMoving ? prePeerUserMovingCursor.cache : null) ??
+        cursor.cache ??
+        preDefaultCursor.cache;
     return buildCursorOfCache(cursor, scale, cache);
   }
 

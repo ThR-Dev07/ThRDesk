@@ -399,6 +399,18 @@ pub enum Data {
     #[cfg(target_os = "windows")]
     ClipboardNonFile(Option<(String, Vec<ClipboardNonFile>)>),
     PrivacyModeState((i32, PrivacyModeState, String)),
+    // Between the connections of one server: a login waiting for acceptance, shown to the
+    // controllers already in, and the answer of one of them.
+    AccessRequest {
+        conn_id: i32,
+        peer_id: String,
+        name: String,
+        finished: bool,
+    },
+    AccessRequestAnswer {
+        accept: bool,
+        by: String,
+    },
     TestRendezvousServer,
     Deployed,
     #[cfg(not(any(target_os = "android", target_os = "ios")))]

@@ -194,6 +194,7 @@ lazy_static::lazy_static! {
     static ref LOGIN_FAILURES: [Arc::<Mutex<HashMap<String, (i32, i32, i32)>>>; 3] = Default::default();
     static ref SESSIONS: Arc::<Mutex<HashMap<SessionKey, Session>>> = Default::default();
     static ref ALIVE_CONNS: Arc::<Mutex<Vec<i32>>> = Default::default();
+    static ref PENDING_ACCESS_REQUESTS: Mutex<HashMap<i32, AccessRequester>> = Default::default();
     pub static ref AUTHED_CONNS: Arc::<Mutex<Vec<AuthedConn>>> = Default::default();
     pub static ref CONTROL_PERMISSIONS_ARRAY: Arc::<Mutex<Vec<(i32, ControlPermissions)>>> = Default::default();
     static ref WAKELOCK_SENDER: Arc::<Mutex<std::sync::mpsc::Sender<(usize, usize)>>> = Arc::new(Mutex::new(start_wakelock_thread()));
@@ -372,6 +373,8 @@ pub struct Connection {
     port_forward_address: String,
     tx_to_cm: mpsc::UnboundedSender<ipc::Data>,
     authorized: bool,
+    // While the controllers already in are being asked to let this one in.
+    access_request: Option<PendingAccessRequest>,
     // The place among the unauthorized connections; given back at authorization.
     unauthorized_id: Option<UnauthorizedID>,
     require_2fa: Option<totp_rs::TOTP>,
@@ -596,6 +599,7 @@ impl Connection {
             port_forward_address: "".to_owned(),
             tx_to_cm,
             authorized: false,
+            access_request: None,
             unauthorized_id: Some(unauthorized),
             keyboard: Self::permission(keys::OPTION_ENABLE_KEYBOARD, &control_permissions),
             clipboard: Self::permission(keys::OPTION_ENABLE_CLIPBOARD, &control_permissions),
@@ -1196,6 +1200,49 @@ impl Connection {
                             } else {
                                 conn.send_remote_printing_disallowed().await;
                             }
+                        }
+                        ipc::Data::AccessRequest { conn_id, peer_id, name, finished } => {
+                            // Whoever may use the mouse here could click "Accept" in the
+                            // connection manager as well, so asking them grants nothing new.
+                            if conn.is_authed_remote_conn() && (finished || conn.keyboard) {
+                                let mut misc = Misc::new();
+                                misc.set_access_request(AccessRequest {
+                                    conn_id,
+                                    peer_id,
+                                    name,
+                                    finished,
+                                    ..Default::default()
+                                });
+                                let mut msg_out = Message::new();
+                                msg_out.set_misc(misc);
+                                conn.send(msg_out).await;
+                            }
+                        }
+                        ipc::Data::AccessRequestAnswer { accept, by } => {
+                            // The person at the machine, or another controller, was faster.
+                            if conn.authorized || conn.access_request.is_none() {
+                                continue;
+                            }
+                            log::info!(
+                                "#{} access {} by controller {}",
+                                id,
+                                if accept { "accepted" } else { "declined" },
+                                by
+                            );
+                            if !accept {
+                                conn.send_close_reason_no_retry("").await;
+                                conn.on_close("declined by another controller", false).await;
+                                break;
+                            }
+                            // As for a click on "Accept" in the connection manager.
+                            conn.set_conn_audit_primary_auth(ConnAuditPrimaryAuth::Click);
+                            conn.trusted_device = None;
+                            conn.require_2fa.take();
+                            if !conn.send_logon_response_and_keep_alive().await {
+                                break;
+                            }
+                            let (my_id, my_name) = (conn.lr.my_id.clone(), conn.lr.my_name.clone());
+                            conn.try_start_cm(my_id, my_name, conn.authorized);
                         }
                         _ => {}
                     }
@@ -1944,6 +1991,7 @@ impl Connection {
         self.lr.trusted_device_v2_token.clear();
         self.authorized = true;
         self.unauthorized_id = None;
+        self.access_request = None;
         // One-time means gone once it has let a peer in, not once that peer
         // leaves. This session's later logins come in on the password the
         // session remembers, so they are not affected.
@@ -1969,6 +2017,10 @@ impl Connection {
             self.tx_from_authed.clone(),
             self.lr.clone(),
         ));
+        if auth_conn_type == AuthConnType::Remote {
+            // Those already waiting when this controller came in.
+            PendingAccessRequest::send_all_to(&self.tx_from_authed);
+        }
         self.session_last_recv_time = SESSIONS
             .lock()
             .unwrap()
@@ -2462,6 +2514,24 @@ impl Connection {
             privacy_mode: self.privacy_mode,
             from_switch: self.from_switch,
         });
+    }
+
+    /// Asks the controllers already in to accept this login, next to the person at the machine.
+    /// Only for remote control: its file transfers and the like then join the accepted session.
+    fn ask_controllers_for_access(&mut self) {
+        if self.access_request.is_some()
+            || self.lr.union.is_some()
+            // "Accept sessions via password" rules out acceptance by click.
+            || password::approve_mode() == ApproveMode::Password
+        {
+            return;
+        }
+        self.access_request = Some(PendingAccessRequest::new(
+            self.inner.id(),
+            &self.lr.my_id,
+            &self.lr.my_name,
+            self.tx_from_authed.clone(),
+        ));
     }
 
     #[inline]
@@ -3127,6 +3197,7 @@ impl Connection {
                     }
                 }
                 self.try_start_cm(lr.my_id, lr.my_name, false);
+                self.ask_controllers_for_access();
                 if hbb_common::get_version_number(&lr.version)
                     >= hbb_common::get_version_number("1.2.0")
                 {
@@ -3148,6 +3219,7 @@ impl Connection {
                     }
                 }
                 self.try_start_cm(lr.my_id, lr.my_name, false);
+                self.ask_controllers_for_access();
             } else {
                 let (failure, res) = self.check_failure(0).await;
                 if !res {
@@ -3159,6 +3231,7 @@ impl Connection {
                     self.send_login_error(crate::client::LOGIN_MSG_PASSWORD_WRONG)
                         .await;
                     self.try_start_cm(lr.my_id, lr.my_name, false);
+                    self.ask_controllers_for_access();
                 } else {
                     self.update_failure_with_scope(failure, true, 0, FailureScope::Default);
                     if !self.begin_trusted_device().await {
@@ -4154,6 +4227,15 @@ impl Connection {
                             self.video_source(),
                         ) {
                             self.send(msg_out).await;
+                        }
+                    }
+                    Some(misc::Union::AccessRequestAnswer(answer)) => {
+                        if self.is_authed_remote_conn() && self.keyboard {
+                            PendingAccessRequest::answer(
+                                answer.conn_id,
+                                answer.accept,
+                                &self.lr.my_id,
+                            );
                         }
                     }
                     // Only to a connection the cursor service would send the shape to.
@@ -5463,6 +5545,7 @@ impl Connection {
             return;
         }
         self.closed = true;
+        self.access_request = None;
         #[cfg(windows)]
         self.privacy_preparation.take();
         // If voice A,B -> C, and A,B has voice call
@@ -7056,6 +7139,82 @@ pub struct AuthedConn {
     pub printer: bool,
 }
 
+struct AccessRequester {
+    peer_id: String,
+    name: String,
+    sender: mpsc::UnboundedSender<Data>,
+}
+
+/// A login the controllers already in are asked to accept. Dropping it, whether the login was
+/// accepted, declined or given up, stops the asking.
+struct PendingAccessRequest(i32);
+
+impl PendingAccessRequest {
+    fn new(conn_id: i32, peer_id: &str, name: &str, sender: mpsc::UnboundedSender<Data>) -> Self {
+        // Both are the requester's own words, shown to other people.
+        let clean =
+            |s: &str| -> String { s.chars().filter(|c| !c.is_control()).take(64).collect() };
+        let requester = AccessRequester {
+            peer_id: clean(peer_id),
+            name: clean(name),
+            sender,
+        };
+        let request = Self::request(conn_id, &requester);
+        PENDING_ACCESS_REQUESTS
+            .lock()
+            .unwrap()
+            .insert(conn_id, requester);
+        Self::send_to_controllers(request);
+        Self(conn_id)
+    }
+
+    fn request(conn_id: i32, requester: &AccessRequester) -> Data {
+        Data::AccessRequest {
+            conn_id,
+            peer_id: requester.peer_id.clone(),
+            name: requester.name.clone(),
+            finished: false,
+        }
+    }
+
+    fn send_to_controllers(data: Data) {
+        for c in AUTHED_CONNS.lock().unwrap().iter() {
+            if c.conn_type == AuthConnType::Remote {
+                c.sender.send(data.clone()).ok();
+            }
+        }
+    }
+
+    fn send_all_to(controller: &mpsc::UnboundedSender<Data>) {
+        for (conn_id, requester) in PENDING_ACCESS_REQUESTS.lock().unwrap().iter() {
+            controller.send(Self::request(*conn_id, requester)).ok();
+        }
+    }
+
+    /// Hands the answer to the waiting login; one no longer waiting is left alone.
+    fn answer(conn_id: i32, accept: bool, by: &str) {
+        if let Some(requester) = PENDING_ACCESS_REQUESTS.lock().unwrap().get(&conn_id) {
+            let by = by.to_owned();
+            requester
+                .sender
+                .send(Data::AccessRequestAnswer { accept, by })
+                .ok();
+        }
+    }
+}
+
+impl Drop for PendingAccessRequest {
+    fn drop(&mut self) {
+        PENDING_ACCESS_REQUESTS.lock().unwrap().remove(&self.0);
+        Self::send_to_controllers(Data::AccessRequest {
+            conn_id: self.0,
+            peer_id: "".to_owned(),
+            name: "".to_owned(),
+            finished: true,
+        });
+    }
+}
+
 mod raii {
     // ALIVE_CONNS: all connections, including unauthorized connections
     // AUTHED_CONNS: all authorized connections
@@ -8081,6 +8240,33 @@ mod test {
         // is all three fields, and either of those is someone else's screen to lock.
         assert!(!replaced_by(&conn(3, remote, key(8, "peer")), 2, &mine));
         assert!(!replaced_by(&conn(3, remote, key(7, "other")), 2, &mine));
+    }
+
+    #[test]
+    fn an_access_request_is_answered_only_while_it_waits() {
+        const ID: i32 = 1_000_777;
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let request = PendingAccessRequest::new(ID, "123", "Ana\n", tx);
+
+        // A controller that comes in later is asked too.
+        let (controller, mut asked) = mpsc::unbounded_channel();
+        PendingAccessRequest::send_all_to(&controller);
+        assert!(matches!(
+            asked.try_recv(),
+            Ok(Data::AccessRequest { conn_id: ID, name, finished: false, .. }) if name == "Ana"
+        ));
+
+        PendingAccessRequest::answer(ID + 1, true, "456");
+        assert!(rx.try_recv().is_err());
+        PendingAccessRequest::answer(ID, true, "456");
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(Data::AccessRequestAnswer { accept: true, by }) if by == "456"
+        ));
+
+        drop(request);
+        PendingAccessRequest::answer(ID, true, "456");
+        assert!(rx.try_recv().is_err());
     }
 
     #[test]

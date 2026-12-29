@@ -833,5 +833,7 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Keyboard mode", "Modo do teclado"),
         ("Enable Unicode input", "Ativar entrada Unicode"),
         ("unicode-input-tip", "Captura texto Unicode enviado por ferramentas como o KeePassXC Auto-Type. Requer a fonte de entrada 1."),
+        ("Access request", "Pedido de acesso"),
+        ("access-request-tip", "Outro assistente quer aceder a este computador. Aceite apenas se reconhecer a pessoa."),
     ].iter().cloned().collect();
 }

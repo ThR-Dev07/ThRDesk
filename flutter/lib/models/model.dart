@@ -426,6 +426,11 @@ class FfiModel with ChangeNotifier {
       } else if (name == 'on_voice_call_incoming') {
         // Voice call is requested by the peer.
         parent.target?.chatModel.onVoiceCallIncoming();
+      } else if (name == 'access_request') {
+        final dialogManager = parent.target?.dialogManager;
+        if (dialogManager != null) {
+          handleAccessRequest(evt, sessionId, dialogManager);
+        }
       } else if (name == 'update_voice_call_state') {
         parent.target?.serverModel.updateVoiceCallState(evt);
       } else if (name == 'fingerprint') {
@@ -3033,6 +3038,17 @@ const _forbiddenCursorPng =
 const _defaultCursorPng =
     'iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAAXNSR0IArs4c6QAAAARzQklUCAgICHwIZIgAAAFmSURBVFiF7dWxSlxREMbx34QFDRowYBchZSxSCWlMCOwD5FGEFHap06UI7KPsAyyEEIQFqxRaCqYTsqCJFsKkuAeRXb17wrqV918dztw55zszc2fo6Oh47MR/e3zO1/iAHWmznHKGQwx9ip/LEbCfazbsoY8j/JLOhcC6sCW9wsjEwJf483AC9nPNc1+lFRwI13d+l3rYFS799rFGxJMqARv2pBXh+72XQ7gWvklPS7TmMl9Ak/M+DqrENvxAv/guKKApuKPWl0/TROK4+LbSqzhuB+OZ3fRSeFPWY+Fkyn56Y29hfgTSpnQ+s98cvorVey66uPlNFxKwZOYLCGfCs5n9NMYVrsp6mvXSoFqpqYFDvMBkStgJJe93dZOwVXxbqUnBENulydSReqUrDhcX0PT2EXarBYS3GNXMhboinBgIl9K71kg0L3+PvyYGdVpruT2MwrF0iotiXfIwus0Dj+OOjo6Of+e7ab74RkpgAAAAAElFTkSuQmCC';
 
+// A red arrow, our own pointer while the person at the peer moves theirs.
+const _peerUserMovingCursorPng =
+    'iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAC50lEQVR42u2XT2hcRRzHvzPvbWn+uLt2myoVDBaR3jxVkAolpdQiHuxBjYJCJfbWgz30D0XSm/SwKAWl0lsvHjx585AsQg2CFPHQbIoe2iSbhiZNQ5uk3d2ZeR8Pebu0saiQt+slX3i89wbebz7z+82b74yAN/D+mCQBEWDUTRFCmXWdSCFi1D0IK2ubuv8ASReBU8YYL9S1TFhJVn/8ae5+8FFT0gWgbIzxUpcggAtUbzCt2C0efd+l5Si3y9FhCCtJSoJsaZepj1XixXfe85JOdisTtv3kvKJdA2qMPxXCdArCPlEO52QHBtQYq8R3j7YhLhtjkk5B2L+1OCc7sFP1yk/xwqG3vJwbAb7rFIR9aqv3sqWSmr9ei+8cOOzUaA5vgLCdBWhlYmdJrjqVWzj45kYIsoL45yDOye4oqlmdyi0cPNKG0Pnvc8aYJAuIfw/gg2yxqObkZG5h6LDTveVhnX/3R+bmelMIky2AMVIUrd8l0Wisz4lCITQnq2b+9QN13Zoe0u7dP7C8XNzsxIyfxLGS90ruLcsW8kpWV9X/6SfqPz6iuK83Um+vtPYwVn+fJB1SPn/WGHMaiCX5zQFE0fpojUn6Ro6pMV6xYWlJpmc78ct7kPS5pNsq5I2kRCGgKJpIvw6b84KpG8xsL/ja4CuBn38BYOWbb5PZnmeZ27PX8WAF4FTnzOjab9ReeKnOrWmAq4TwNSurzO19Ncxsy4f6pcsAi9y8WUwNKpeZUQFfMFvz3J4HGJ8pl3u4fn0HsLZybjSZyT2TzO/b71OXPN5yySx3RF+lwa8wOhoDUdrJFWZr1J4fdLP9Je/HKgnwO1kvx8ARvD/z2HssSaytvQaw9OHHYdr0cGf/kAMC8HZr/5j1XGiPrLXCARP+6oSvPfdi4/650TRRXMq0DIDdGKydBRgG4FEdYB74kocMPg7bqT/DpNe2EMJF4DOq1ZL+b3Xi3GD+Q6et8gRjDNrSlraUsf4CHlk2XDOMqRIAAAAASUVORK5CYII=';
+
+const kPrePeerUserMovingCursorId = "-3";
+final prePeerUserMovingCursor = PredefinedCursor(
+  png: _peerUserMovingCursorPng,
+  id: kPrePeerUserMovingCursorId,
+  hotxGetter: (double w) => 1,
+  hotyGetter: (double h) => 1,
+);
 const kPreForbiddenCursorId = "-2";
 final preForbiddenCursor = PredefinedCursor(
   png: _forbiddenCursorPng,
@@ -3240,6 +3256,24 @@ class CursorModel with ChangeNotifier {
     // build that needs one would show the shape before in its place.
     preDefaultCursor.cache;
     preForbiddenCursor.cache;
+    prePeerUserMovingCursor.cache;
+  }
+
+  /// How long our pointer stays red after the last move of the person at the peer.
+  static const kPeerUserMovingTimeout = Duration(milliseconds: 1000);
+
+  /// Whether the person at the peer is moving their mouse now.
+  final peerUserMoving = false.obs;
+
+  /// Whether they, and not another controller, made the peer's last pointer move.
+  final lastMoveByPeerUser = false.obs;
+  Timer? _peerUserMovingTimer;
+
+  void _onPeerUserMove() {
+    peerUserMoving.value = true;
+    _peerUserMovingTimer?.cancel();
+    _peerUserMovingTimer =
+        Timer(kPeerUserMovingTimeout, () => peerUserMoving.value = false);
   }
 
   Set<String> get cachedKeys => _cacheKeys;
@@ -3708,8 +3742,12 @@ class CursorModel with ChangeNotifier {
   String? shownKey;
 
   void shown(CursorData cache, String key) {
-    // The forbidden cursor shows only while input is off; it is no stand-in for a shape.
-    if (cache.id != kPreForbiddenCursorId) shownKey = key;
+    // The forbidden cursor shows only while input is off, and the red one only while the
+    // person at the peer moves theirs; neither is a stand-in for a shape.
+    if (cache.id != kPreForbiddenCursorId &&
+        cache.id != kPrePeerUserMovingCursorId) {
+      shownKey = key;
+    }
   }
 
   /// Whether the desktop paints the peer's cursor over the remote image.
@@ -3823,7 +3861,12 @@ class CursorModel with ChangeNotifier {
 
   /// Update the cursor position.
   updateCursorPosition(Map<String, dynamic> evt, String id) async {
-    if (!isConnIn2Secs()) {
+    final byPeerUser = evt['by_local_user'] == 'true';
+    lastMoveByPeerUser.value = byPeerUser;
+    if (byPeerUser) _onPeerUserMove();
+    // A desktop is told of the peer's pointer even with "Show remote cursor" off, and must not
+    // lose the mouse over it then.
+    if (!isConnIn2Secs() && (isMobile || showsRemoteCursor)) {
       gotMouseControl = false;
       _lastPeerMouse = DateTime.now();
     }
@@ -3865,6 +3908,9 @@ class CursorModel with ChangeNotifier {
     _image = null;
     _firstUpdateMouseTime = null;
     gotMouseControl = true;
+    _peerUserMovingTimer?.cancel();
+    peerUserMoving.value = false;
+    lastMoveByPeerUser.value = false;
     disposeImages();
 
     _clearCache();

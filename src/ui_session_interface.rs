@@ -1622,6 +1622,18 @@ impl<T: InvokeUiSession> Session<T> {
     }
 
     #[inline]
+    pub fn answer_access_request(&self, conn_id: i32, accept: bool) {
+        let mut misc = Misc::new();
+        misc.set_access_request_answer(AccessRequestAnswer {
+            conn_id,
+            accept,
+            ..Default::default()
+        });
+        let mut msg = Message::new();
+        msg.set_misc(misc);
+        self.send(Data::Message(msg));
+    }
+
     pub fn close_voice_call(&self) {
         self.send(Data::CloseVoiceCall);
     }
@@ -1754,6 +1766,8 @@ pub trait InvokeUiSession: Send + Sync + Clone + 'static + Sized + Default {
     fn on_voice_call_closed(&self, reason: &str);
     fn on_voice_call_waiting(&self);
     fn on_voice_call_incoming(&self);
+    /// Another controller asks to be let in, or no longer does.
+    fn on_access_request(&self, _request: AccessRequest) {}
     fn get_rgba(&self, display: usize) -> *const u8;
     fn next_rgba(&self, display: usize);
     #[cfg(all(feature = "vram", feature = "flutter"))]

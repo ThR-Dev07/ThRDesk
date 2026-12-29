@@ -1,6 +1,6 @@
 [package]
 name = "rustdesk-portable-packer"
-version = "1.5.3"
+version = "1.5.4"
 edition = "2021"
 description = "ThRDesk Remote Desktop"
 
@@ -27,7 +27,7 @@ windows = { version = "0.61", features = [
 native-windows-gui = {version = "1.0", default-features = false, features = ["animation-timer", "image-decoder"]}
 
 [package.metadata.winres]
-LegalCopyright = "Copyright © 2026 ThR. All rights reserved."
+LegalCopyright = "Copyright © 2026 ThR. Based on RustDesk, Copyright © Purslane Tech Pte. Ltd. Licensed under AGPL-3.0."
 ProductName = "ThRDesk"
 OriginalFilename = "ThRDesk.exe"
 FileDescription = "ThRDesk Remote Desktop"

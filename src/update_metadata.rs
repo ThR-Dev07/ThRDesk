@@ -27,12 +27,13 @@ const METADATA_SCHEMA_VERSION: u32 = 1;
 const SIGNATURE_SCHEMA_VERSION: u32 = 1;
 const SIGNATURE_ALGORITHM: &str = "ed25519";
 
+// ThRDesk's own key, and only that one: a release of RustDesk must never install over ThRDesk.
 const TRUSTED_UPDATE_KEYS: &[TrustedUpdateKey] = &[TrustedUpdateKey {
-    key_id: "2026-ed25519-main",
+    key_id: "thrdesk-2026-ed25519",
     algorithm: SIGNATURE_ALGORITHM,
     public_key: [
-        52, 214, 32, 65, 191, 134, 137, 75, 157, 74, 67, 221, 150, 161, 118, 215, 218, 35, 236,
-        156, 127, 120, 133, 156, 197, 141, 37, 22, 47, 106, 181, 177,
+        152, 126, 229, 84, 229, 181, 127, 2, 90, 93, 153, 188, 153, 228, 144, 20, 79, 195, 154,
+        139, 110, 242, 18, 59, 85, 107, 9, 137, 7, 243, 11, 15,
     ],
 }];
 
